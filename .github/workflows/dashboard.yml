@@ -1,0 +1,36 @@
+name: Dashboard validation
+on: [push, workflow_dispatch]
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python -m streamlit run app.py --server.headless true > streamlit.log 2>&1 &
+          python - <<'PY'
+          import time, urllib.request
+          from playwright.sync_api import sync_playwright
+          for i in range(60):
+              try:
+                  urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=2)
+                  break
+              except OSError:
+                  time.sleep(1)
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page(viewport={'width':1440,'height':1000})
+              page.goto('http://localhost:8501')
+              page.locator('[data-testid="stMetric"]').first.wait_for(timeout=60000)
+              assert page.locator('[data-testid="stException"]').count() == 0
+              page.screenshot(path='dashboard.png', full_page=True)
+              browser.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-screenshot
+          path: dashboard.png
